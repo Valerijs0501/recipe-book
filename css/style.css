@@ -298,8 +298,38 @@ button:focus-visible {
   padding-left: 24px;
 }
 
-.recipe-card .delete-recipe {
+.recipe-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
   margin-top: 10px;
+}
+
+.edit-recipe {
+  background-color: #245c9e;
+  color: white;
+}
+
+.edit-recipe:hover {
+  background-color: #194879;
+}
+
+.secondary-button {
+  background-color: #edf6f0;
+  color: #24583e;
+}
+
+.secondary-button:hover {
+  background-color: #e0eee4;
+}
+
+#cancel-recipe-edit {
+  width: 100%;
+  margin-top: 8px;
+}
+
+#remove-recipe-image {
+  align-self: flex-start;
 }
 
 .portions-control {

@@ -18,7 +18,7 @@
 
     <main class="container">
       <section class="form-section">
-        <h2>Pievienot jaunu recepti</h2>
+        <h2 id="recipe-form-title">Pievienot jaunu recepti</h2>
 
         <form id="recipe-form">
           <!-- Receptes pamatinformācija -->
@@ -62,6 +62,7 @@
                 hidden
               />
             </label>
+            <button type="button" id="remove-recipe-image" class="secondary-button" hidden>Noņemt attēlu</button>
 
             <small>
               Atļautie formāti: JPG, PNG un WebP. Maksimālais izmērs: 1 MB.
@@ -207,6 +208,7 @@
             ></textarea>
           </div>
           <button type="submit" id="recipe-save-button" class="save-button">Saglabāt recepti</button>
+          <button type="button" id="cancel-recipe-edit" class="secondary-button" hidden>Atcelt rediģēšanu</button>
           <p id="recipe-save-error" class="recipe-save-error" role="alert"></p>
         </form>
       </section>
