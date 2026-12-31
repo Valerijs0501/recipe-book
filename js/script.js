@@ -9,7 +9,7 @@ const imageUploadText = document.querySelector("#image-upload-text");
 const imageUploadPrompt = imageUploadText.textContent.trim();
 
 let selectedImageData = "";
-let pendingImageReader = null;
+let pendingImageRead = null;
 
 recipeImageInput.addEventListener("change", function (event) {
   const selectedFile = event.target.files[0];
@@ -33,23 +33,27 @@ recipeImageInput.addEventListener("change", function (event) {
     return;
   }
 
+  readRecipeImage(selectedFile);
+});
+
+function readRecipeImage(file) {
   const fileReader = new FileReader();
-  pendingImageReader = fileReader;
+  pendingImageRead = { reader: fileReader, file };
   imageUploadText.textContent = "Notiek attēla ielāde…";
   updateRecipeSaveButton();
 
   fileReader.addEventListener("load", function () {
-    if (pendingImageReader !== fileReader) {
+    if (pendingImageRead?.reader !== fileReader) {
       return;
     }
 
-    pendingImageReader = null;
+    pendingImageRead = null;
     showImagePreview(fileReader.result);
     updateRecipeSaveButton();
   });
 
   fileReader.addEventListener("error", function () {
-    if (pendingImageReader !== fileReader) {
+    if (pendingImageRead?.reader !== fileReader) {
       return;
     }
 
@@ -58,8 +62,8 @@ recipeImageInput.addEventListener("change", function (event) {
     imageUploadText.textContent = "Attēlu neizdevās nolasīt. Izvēlies to vēlreiz.";
   });
 
-  fileReader.readAsDataURL(selectedFile);
-});
+  fileReader.readAsDataURL(file);
+}
 
 function showImagePreview(data) {
   selectedImageData = data;
@@ -70,7 +74,7 @@ function showImagePreview(data) {
 }
 
 function resetImagePreview() {
-  pendingImageReader = null;
+  pendingImageRead = null;
   showImagePreview("");
   imageUploadText.textContent = imageUploadPrompt;
   updateRecipeSaveButton();
@@ -257,6 +261,7 @@ const searchResultCount = document.querySelector("#search-result-count");
 
 let damagedRecipeData = null;
 let editedRecipeSnapshot = null;
+let newRecipeDraft = null;
 let recipeSavePending = false;
 let recipeWritesDatabase;
 let recipes = loadRecipes();
@@ -287,7 +292,7 @@ function loadRecipes() {
 }
 
 function updateRecipeSaveButton() {
-  recipeSaveButton.disabled = damagedRecipeData !== null || pendingImageReader !== null || recipeSavePending;
+  recipeSaveButton.disabled = damagedRecipeData !== null || pendingImageRead !== null || recipeSavePending;
   cancelRecipeEditButton.disabled = recipeSavePending;
 }
 
@@ -811,32 +816,39 @@ function setRecipeSelectValue(select, value = "") {
   select.value = value;
 }
 
-function editRecipe(event) {
-  const editButton = event.target.closest(".edit-recipe");
-  if (!editButton || recipeSavePending) {
-    return;
-  }
+const recipeFormFields = {
+  title: "#recipe-name",
+  description: "#recipe-description",
+  portions: "#portions",
+  preparationTime: "#preparation-time",
+  cookingTime: "#cooking-time",
+  temperature: "#temperature",
+  notes: "#notes",
+};
 
-  const recipe = recipes.find((item) => item.id === Number(editButton.dataset.id));
-  if (!recipe) {
-    return;
-  }
+function captureNewRecipeDraft() {
+  const fields = Object.fromEntries(Object.entries(recipeFormFields).map(
+    ([field, selector]) => [field, document.querySelector(selector).value],
+  ));
 
-  resetRecipeForm();
-  setRecipeEditMode(recipe);
-
-  const fields = {
-    "#recipe-name": recipe.title,
-    "#recipe-description": recipe.description,
-    "#portions": recipe.portions,
-    "#preparation-time": recipe.preparationTime,
-    "#cooking-time": recipe.cookingTime,
-    "#temperature": recipe.temperature,
-    "#notes": recipe.notes,
+  return {
+    ...fields,
+    category: document.querySelector("#category").value,
+    ingredients: Array.from(ingredientsList.querySelectorAll(".ingredient-row"), (row) => ({
+      amount: row.querySelector(".ingredient-amount").value,
+      name: row.querySelector(".ingredient-name").value,
+      unit: row.querySelector(".ingredient-unit").value,
+    })),
+    steps: Array.from(stepsList.querySelectorAll(".recipe-step"), (step) => step.value),
+    image: selectedImageData,
+    pendingImageFile: pendingImageRead?.file,
   };
-  Object.entries(fields).forEach(([selector, value]) => {
-    document.querySelector(selector).value = value ?? "";
-  });
+}
+
+function populateRecipeForm(recipe) {
+  for (const [field, selector] of Object.entries(recipeFormFields)) {
+    document.querySelector(selector).value = recipe[field] ?? "";
+  }
   setRecipeSelectValue(document.querySelector("#category"), recipe.category);
   showImagePreview(recipe.image || "");
 
@@ -851,13 +863,45 @@ function editRecipe(event) {
     const row = index === 0 ? stepsList.querySelector(".step-row") : addStep();
     row.querySelector(".recipe-step").value = step;
   });
+}
 
+function leaveRecipeEdit() {
+  const draft = newRecipeDraft;
+  newRecipeDraft = null;
+  resetRecipeForm();
+
+  if (draft) {
+    populateRecipeForm(draft);
+    if (draft.pendingImageFile) {
+      readRecipeImage(draft.pendingImageFile);
+    }
+  }
+}
+
+function editRecipe(event) {
+  const editButton = event.target.closest(".edit-recipe");
+  if (!editButton || recipeSavePending) {
+    return;
+  }
+
+  const recipe = recipes.find((item) => item.id === Number(editButton.dataset.id));
+  if (!recipe) {
+    return;
+  }
+
+  if (!editedRecipeSnapshot) {
+    newRecipeDraft = captureNewRecipeDraft();
+  }
+
+  resetRecipeForm();
+  setRecipeEditMode(recipe);
+  populateRecipeForm(recipe);
   document.querySelector("#recipe-name").focus();
 }
 
 async function saveRecipe(event) {
   event.preventDefault();
-  if (pendingImageReader || recipeSavePending) {
+  if (pendingImageRead || recipeSavePending) {
     return;
   }
 
@@ -944,7 +988,11 @@ async function saveRecipe(event) {
   }
 
   displayRecipes();
-  resetRecipeForm();
+  if (editedRecipe) {
+    leaveRecipeEdit();
+  } else {
+    resetRecipeForm();
+  }
 }
 // ===== DZĒŠ IZVĒLĒTO RECEPTI =====
 
@@ -972,7 +1020,7 @@ async function deleteRecipe(event) {
   deleteButton.disabled = false;
   if (saved) {
     if (editedRecipeSnapshot?.id === selectedRecipe.id) {
-      resetRecipeForm();
+      leaveRecipeEdit();
     }
     displayRecipes();
   }
@@ -1038,7 +1086,7 @@ async function recalculatePortions(event) {
 }
 // Saglabā jaunu vai rediģētu recepti
 recipeForm.addEventListener("submit", saveRecipe);
-cancelRecipeEditButton.addEventListener("click", resetRecipeForm);
+cancelRecipeEditButton.addEventListener("click", leaveRecipeEdit);
 recipeList.addEventListener("click", editRecipe);
 exportRecipesButton.addEventListener("click", exportRecipes);
 importRecipesInput.addEventListener("change", importRecipes);
