@@ -223,3 +223,58 @@ test("pēc krātuves piekļuves atjaunošanās receptes var ielādēt vēlreiz",
   await expect(recipeCard(page, "Rīsu putra")).toBeVisible();
   expect(await storedRecipes(page)).toEqual(recipes);
 });
+
+test("pēc neveiksmīga importa var lejupielādēt bojātos datus un atjaunot receptes", async ({ page }) => {
+  await openRecipeBook(page);
+  const image = await createImage(page, "orange");
+  const recipes = sampleRecipes(image);
+  const damaged = '{\n  "receptes": ["nepabeigts ieraksts"\n';
+  const backup = {
+    name: "receptes.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({ version: 1, recipes })),
+  };
+  await page.evaluate((raw) => localStorage.setItem("recipes", raw), damaged);
+  await page.reload();
+
+  const recovery = page.locator("#recipe-recovery-message");
+  const status = page.locator("#recipe-backup-message");
+  const importInput = page.locator("#import-recipes");
+  await expect(recovery).toContainText("Saglabātās receptes neizdevās nolasīt");
+  await expect(page.locator("#recipe-save-button")).toBeDisabled();
+
+  await page.evaluate(() => {
+    const setItem = Storage.prototype.setItem;
+    window.rejectRecipeRestore = true;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === "recipes" && window.rejectRecipeRestore) {
+        throw new DOMException("Test blocked restore", "QuotaExceededError");
+      }
+      return setItem.call(this, key, value);
+    };
+  });
+
+  await importInput.setInputFiles(backup);
+  await expect(status).toContainText("Importētās receptes neizdevās saglabāt");
+  await expect(recovery).toContainText("Saglabātās receptes neizdevās nolasīt");
+  await expect(page.locator(".recipe-card")).toHaveCount(0);
+  expect(await page.evaluate(() => localStorage.getItem("recipes"))).toBe(damaged);
+
+  const downloadReady = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Lejupielādēt sākotnējos datus" }).click();
+  const download = await downloadReady;
+  expect(download.suggestedFilename()).toBe("receptes-sakotnejie-dati.txt");
+  expect(await readFile(await download.path(), "utf8")).toBe(damaged);
+
+  await page.evaluate(() => { window.rejectRecipeRestore = false; });
+  await importInput.setInputFiles(backup);
+  await expect(status).toContainText("Importētas 2 receptes.");
+  await expect(recovery).toBeEmpty();
+  await expect(page.locator("#recipe-save-button")).toBeEnabled();
+
+  await page.reload();
+  expect(await storedRecipes(page)).toEqual(recipes);
+  expect(await page.evaluate(() => localStorage.getItem("recipes-recovery"))).toBe(damaged);
+  await expect(recipeCard(page, "Rīsu putra")).toBeVisible();
+  await expectRecipeImage(recipeCard(page, "Burkānu zupa"), image);
+});
