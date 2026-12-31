@@ -256,7 +256,9 @@ const recipeSearchInput = document.querySelector("#recipe-search");
 const searchResultCount = document.querySelector("#search-result-count");
 
 let damagedRecipeData = null;
-let editingRecipeId = null;
+let editedRecipeSnapshot = null;
+let recipeSavePending = false;
+let recipeWritesDatabase;
 let recipes = loadRecipes();
 updateRecoveryControls();
 
@@ -274,7 +276,7 @@ function loadRecipes() {
       recipe.ingredients.every((ingredient) => typeof ingredient?.name === "string") &&
       Array.isArray(recipe.steps)
     )) {
-      return saved;
+      return prepareRecipeScalingData(saved);
     }
   } catch {
     // Atkopšanai ir vajadzīga tieši krātuvē nolasītā vērtība.
@@ -285,7 +287,8 @@ function loadRecipes() {
 }
 
 function updateRecipeSaveButton() {
-  recipeSaveButton.disabled = damagedRecipeData !== null || pendingImageReader !== null;
+  recipeSaveButton.disabled = damagedRecipeData !== null || pendingImageReader !== null || recipeSavePending;
+  cancelRecipeEditButton.disabled = recipeSavePending;
 }
 
 function updateRecoveryControls() {
@@ -341,36 +344,93 @@ function archiveDamagedRecipes() {
   }
 }
 
-function saveRecipes(recipesToSave = recipes, { recover = false } = {}) {
-  const recipesAsText = JSON.stringify(recipesToSave);
-  const recovering = damagedRecipeData !== null;
-
-  if (recovering) {
-    if (!recover) {
-      throw new Error("Vispirms jāatjauno receptes no kopijas.");
-    }
-
-    archiveDamagedRecipes();
+function openRecipeWritesDatabase() {
+  if (!recipeWritesDatabase) {
+    recipeWritesDatabase = new Promise((resolve, reject) => {
+      const request = indexedDB.open("recipe-book-coordination", 1);
+      request.onupgradeneeded = () => request.result.createObjectStore("recipe-writes");
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const database = request.result;
+        database.onversionchange = () => {
+          database.close();
+          recipeWritesDatabase = undefined;
+        };
+        resolve(database);
+      };
+    }).catch((error) => {
+      recipeWritesDatabase = undefined;
+      throw error;
+    });
   }
 
-  localStorage.setItem(recipeStorageKey, recipesAsText);
+  return recipeWritesDatabase;
+}
 
-  if (recovering) {
-    damagedRecipeData = null;
-    updateRecoveryControls();
+async function withRecipeWriteLock(write) {
+  const database = await openRecipeWritesDatabase();
+  return new Promise((resolve, reject) => {
+    // Vienas glabātuves rakstīšanas transakcijas notiek secīgi arī dažādās cilnēs.
+    const transaction = database.transaction("recipe-writes", "readwrite");
+    const lock = transaction.objectStore("recipe-writes").get(recipeStorageKey);
+    transaction.onabort = () => reject(transaction.error);
+    lock.onsuccess = () => {
+      try {
+        resolve(write());
+      } catch (error) {
+        reject(error);
+      }
+    };
+  });
+}
+
+function saveRecipes(updateRecipes, { recover = false } = {}) {
+  return withRecipeWriteLock(() => {
+    const latestRecipes = damagedRecipeData === null ? loadRecipes() : [];
+    const recovering = damagedRecipeData !== null;
+
+    if (recovering) {
+      updateRecoveryControls();
+      if (!recover) {
+        throw new Error("Vispirms jāatjauno receptes no kopijas.");
+      }
+    }
+
+    const nextRecipes = updateRecipes(latestRecipes);
+    if (recovering) {
+      archiveDamagedRecipes();
+    }
+
+    if (recovering || nextRecipes !== latestRecipes) {
+      localStorage.setItem(recipeStorageKey, JSON.stringify(nextRecipes));
+    }
+
+    if (recovering) {
+      damagedRecipeData = null;
+      updateRecoveryControls();
+    }
+
+    recipes = nextRecipes;
+  });
+}
+
+class RecipeConflict extends Error {}
+
+function assertRecipeUnchanged(latestRecipes, snapshot) {
+  const storedRecipe = latestRecipes.find((recipe) => recipe.id === snapshot.id);
+  if (!storedRecipe || JSON.stringify(storedRecipe) !== JSON.stringify(snapshot)) {
+    throw new RecipeConflict("Recepte ir mainīta vai izdzēsta citā cilnē.");
   }
 }
 
-function trySaveRecipeChange(nextRecipes, errorElement, message) {
+async function trySaveRecipeChange(updateRecipes, errorElement, message) {
   try {
-    saveRecipes(nextRecipes);
-  } catch {
-    errorElement.textContent = message;
+    await saveRecipes(updateRecipes);
+    return true;
+  } catch (error) {
+    errorElement.textContent = error instanceof RecipeConflict ? error.message : message;
     return false;
   }
-
-  recipes = nextRecipes;
-  return true;
 }
 
 function exportRecipes() {
@@ -452,37 +512,28 @@ async function importRecipes() {
       return;
     }
 
-    const knownIds = new Set(recipes.map((recipe) => recipe.id));
-    const added = [];
-    for (const recipe of backup.recipes) {
-      if (!knownIds.has(recipe.id)) {
-        knownIds.add(recipe.id);
-        added.push({
-          ...recipe,
-          basePortions: Number(recipe.basePortions ?? recipe.portions),
-          ingredients: recipe.ingredients.map((ingredient) => ({
-            ...ingredient,
-            baseAmount: Number(ingredient.baseAmount ?? ingredient.amount),
-          })),
-        });
-      }
+    let addedCount = 0;
+    try {
+      await saveRecipes((latestRecipes) => {
+        const knownIds = new Set(latestRecipes.map((recipe) => recipe.id));
+        const added = [];
+        for (const recipe of prepareRecipeScalingData(backup.recipes)) {
+          if (!knownIds.has(recipe.id)) {
+            knownIds.add(recipe.id);
+            added.push(recipe);
+          }
+        }
+        addedCount = added.length;
+        return addedCount > 0 ? [...latestRecipes, ...added] : latestRecipes;
+      }, { recover: true });
+    } catch {
+      recipeBackupMessage.textContent = "Importētās receptes neizdevās saglabāt pārlūka krātuvē.";
+      return;
     }
 
-    if (added.length > 0 || damagedRecipeData !== null) {
-      const nextRecipes = [...recipes, ...added];
-      try {
-        saveRecipes(nextRecipes, { recover: true });
-      } catch {
-        recipeBackupMessage.textContent = "Importētās receptes neizdevās saglabāt pārlūka krātuvē.";
-        return;
-      }
-
-      recipes = nextRecipes;
-      displayRecipes();
-    }
-
-    const skipped = backup.recipes.length - added.length;
-    const message = added.length === 1 ? "Importēta 1 recepte." : `Importētas ${added.length} receptes.`;
+    displayRecipes();
+    const skipped = backup.recipes.length - addedCount;
+    const message = addedCount === 1 ? "Importēta 1 recepte." : `Importētas ${addedCount} receptes.`;
     recipeBackupMessage.textContent = skipped > 0
       ? `${message} Izlaisti ${skipped} ieraksti ar jau esošu receptes ID.`
       : message;
@@ -505,34 +556,23 @@ function roundIngredientAmount(amount) {
 }
 // ===== SAGATAVO ARĪ IEPRIEKŠ SAGLABĀTĀS RECEPTES =====
 
-function prepareRecipeScalingData() {
-  let dataWasChanged = false;
-
-  recipes.forEach(function (recipe) {
-    const currentPortions = Number(recipe.portions) || 1;
+function prepareRecipeScalingData(recipeList) {
+  recipeList.forEach((recipe) => {
     const basePortions = Number(recipe.basePortions);
-
     if (!Number.isFinite(basePortions) || basePortions < 1) {
-      recipe.basePortions = currentPortions;
-      recipe.portions = currentPortions;
-
-      dataWasChanged = true;
+      recipe.portions = Number(recipe.portions) || 1;
+      recipe.basePortions = recipe.portions;
+    } else {
+      recipe.basePortions = basePortions;
     }
 
-    recipe.ingredients.forEach(function (ingredient) {
-      const baseAmount = Number(ingredient.baseAmount);
-
-      if (!Number.isFinite(baseAmount)) {
-        ingredient.baseAmount = Number(ingredient.amount) || 0;
-
-        dataWasChanged = true;
-      }
+    recipe.ingredients.forEach((ingredient) => {
+      const baseAmount = Number(ingredient.baseAmount ?? ingredient.amount);
+      ingredient.baseAmount = Number.isFinite(baseAmount) ? baseAmount : 0;
     });
   });
 
-  if (dataWasChanged) {
-    saveRecipes();
-  }
+  return recipeList;
 }
 // ===== IZMAIŅA 4: IZVEIDO PORCIJU MAIŅAS LAUKU =====
 
@@ -725,9 +765,9 @@ function displayRecipes() {
   });
 }
 
-function setRecipeEditMode(recipeId) {
-  editingRecipeId = recipeId;
-  const editing = recipeId !== null;
+function setRecipeEditMode(recipe) {
+  editedRecipeSnapshot = recipe;
+  const editing = recipe !== null;
   recipeFormTitle.textContent = editing ? "Rediģēt recepti" : "Pievienot jaunu recepti";
   recipeSaveButton.textContent = editing ? "Saglabāt izmaiņas" : "Saglabāt recepti";
   cancelRecipeEditButton.hidden = !editing;
@@ -773,7 +813,7 @@ function setRecipeSelectValue(select, value = "") {
 
 function editRecipe(event) {
   const editButton = event.target.closest(".edit-recipe");
-  if (!editButton) {
+  if (!editButton || recipeSavePending) {
     return;
   }
 
@@ -783,7 +823,7 @@ function editRecipe(event) {
   }
 
   resetRecipeForm();
-  setRecipeEditMode(recipe.id);
+  setRecipeEditMode(recipe);
 
   const fields = {
     "#recipe-name": recipe.title,
@@ -815,9 +855,9 @@ function editRecipe(event) {
   document.querySelector("#recipe-name").focus();
 }
 
-function saveRecipe(event) {
+async function saveRecipe(event) {
   event.preventDefault();
-  if (pendingImageReader) {
+  if (pendingImageReader || recipeSavePending) {
     return;
   }
 
@@ -831,14 +871,7 @@ function saveRecipe(event) {
     alert("Porciju skaitam jābūt veselam skaitlim, kas ir vismaz 1.");
     return;
   }
-  const editedRecipe = editingRecipeId === null
-    ? null
-    : recipes.find((item) => item.id === editingRecipeId);
-
-  if (editingRecipeId !== null && !editedRecipe) {
-    recipeSaveError.textContent = "Rediģējamā recepte vairs nav sarakstā.";
-    return;
-  }
+  const editedRecipe = editedRecipeSnapshot;
 
   const recipe = {
     id: editedRecipe?.id ?? Date.now(),
@@ -881,40 +914,64 @@ function saveRecipe(event) {
     recipe.ingredients = editedRecipe.ingredients;
   }
 
-  const nextRecipes = editedRecipe
-    ? recipes.map((item) => item === editedRecipe ? recipe : item)
-    : [...recipes, recipe];
+  recipeSavePending = true;
+  updateRecipeSaveButton();
   try {
-    saveRecipes(nextRecipes);
+    await saveRecipes((latestRecipes) => {
+      if (editedRecipe) {
+        assertRecipeUnchanged(latestRecipes, editedRecipe);
+        return latestRecipes.map((item) => item.id === editedRecipe.id ? recipe : item);
+      }
+
+      const usedIds = new Set(latestRecipes.map((item) => item.id));
+      while (usedIds.has(recipe.id)) {
+        recipe.id += 1;
+      }
+      return [...latestRecipes, recipe];
+    });
   } catch (error) {
-    recipeSaveError.textContent = error.name === "QuotaExceededError"
-      ? "Pārlūka krātuvē nepietiek vietas. Ievadītā recepte palika formā."
-      : "Recepti neizdevās saglabāt. Ievadītā recepte palika formā. Mēģini vēlreiz.";
+    if (error instanceof RecipeConflict) {
+      recipeSaveError.textContent = `${error.message} Tavi labojumi palika formā.`;
+    } else {
+      recipeSaveError.textContent = error?.name === "QuotaExceededError"
+        ? "Pārlūka krātuvē nepietiek vietas. Ievadītā recepte palika formā."
+        : "Recepti neizdevās saglabāt. Ievadītā recepte palika formā. Mēģini vēlreiz.";
+    }
     return;
+  } finally {
+    recipeSavePending = false;
+    updateRecipeSaveButton();
   }
 
-  recipes = nextRecipes;
   displayRecipes();
   resetRecipeForm();
 }
 // ===== DZĒŠ IZVĒLĒTO RECEPTI =====
 
-function deleteRecipe(event) {
+async function deleteRecipe(event) {
   const deleteButton = event.target.closest(".delete-recipe");
-  if (!deleteButton) {
+  if (!deleteButton || deleteButton.disabled || recipeSavePending) {
     return;
   }
 
-  const selectedRecipeId = Number(deleteButton.dataset.id);
-  const nextRecipes = recipes.filter((recipe) => recipe.id !== selectedRecipeId);
-  const error = deleteButton.closest(".recipe-card").querySelector(".recipe-delete-error");
+  const selectedRecipe = recipes.find((recipe) => recipe.id === Number(deleteButton.dataset.id));
+  if (!selectedRecipe) {
+    return;
+  }
 
-  if (trySaveRecipeChange(
-    nextRecipes,
+  const error = deleteButton.closest(".recipe-card").querySelector(".recipe-delete-error");
+  deleteButton.disabled = true;
+  const saved = await trySaveRecipeChange(
+    (latestRecipes) => {
+      assertRecipeUnchanged(latestRecipes, selectedRecipe);
+      return latestRecipes.filter((recipe) => recipe.id !== selectedRecipe.id);
+    },
     error,
     "Recepti neizdevās izdzēst. Tā palika sarakstā.",
-  )) {
-    if (editingRecipeId === selectedRecipeId) {
+  );
+  deleteButton.disabled = false;
+  if (saved) {
+    if (editedRecipeSnapshot?.id === selectedRecipe.id) {
       resetRecipeForm();
     }
     displayRecipes();
@@ -922,10 +979,10 @@ function deleteRecipe(event) {
 }
 // ===== IZMAIŅA 6: PĀRRĒĶINA SASTĀVDAĻU DAUDZUMUS =====
 
-function recalculatePortions(event) {
+async function recalculatePortions(event) {
   const clickedButton = event.target.closest(".recalculate-portions");
 
-  if (!clickedButton) {
+  if (!clickedButton || clickedButton.disabled || recipeSavePending) {
     return;
   }
 
@@ -961,14 +1018,18 @@ function recalculatePortions(event) {
       amount: roundIngredientAmount(ingredient.baseAmount * multiplier),
     })),
   };
-  const nextRecipes = recipes.map((recipe) => recipe === selectedRecipe ? updatedRecipe : recipe);
   const error = portionsControl.querySelector(".recipe-portions-error");
-
-  if (!trySaveRecipeChange(
-    nextRecipes,
+  clickedButton.disabled = true;
+  const saved = await trySaveRecipeChange(
+    (latestRecipes) => {
+      assertRecipeUnchanged(latestRecipes, selectedRecipe);
+      return latestRecipes.map((recipe) => recipe.id === selectedRecipeId ? updatedRecipe : recipe);
+    },
     error,
     "Porciju pārrēķinu neizdevās saglabāt. Joprojām redzami iepriekšējie daudzumi.",
-  )) {
+  );
+  clickedButton.disabled = false;
+  if (!saved) {
     portionsInput.value = selectedRecipe.portions;
     return;
   }
@@ -990,9 +1051,6 @@ recipeList.addEventListener("click", recalculatePortions);
 
 // Filtrē receptes katru reizi, kad meklētājā tiek ievadīts teksts
 recipeSearchInput.addEventListener("input", displayRecipes);
-
-// Pielāgo iepriekš saglabātās receptes jaunajai datu struktūrai
-prepareRecipeScalingData();
 
 // Parāda visas saglabātās receptes
 displayRecipes();
