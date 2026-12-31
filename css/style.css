@@ -205,14 +205,24 @@ button:focus-visible {
   background-color: #194879;
 }
 
-.recipe-save-error {
+.recipe-save-error,
+.recipe-action-error {
   margin: 0;
   color: #923333;
   font-weight: 600;
 }
 
-.recipe-save-error:not(:empty) {
+.recipe-save-error:not(:empty),
+.recipe-delete-error:not(:empty) {
   margin-top: 10px;
+}
+
+.recipe-action-error:empty {
+  position: absolute;
+}
+
+.recipe-portions-error {
+  flex-basis: 100%;
 }
 
 .recipe-backup,
