@@ -206,13 +206,14 @@
               placeholder="Piemēram: nākamreiz pievienot vairāk ķiploku"
             ></textarea>
           </div>
-          <button type="submit" class="save-button">Saglabāt recepti</button>
+          <button type="submit" id="recipe-save-button" class="save-button">Saglabāt recepti</button>
           <p id="recipe-save-error" class="recipe-save-error" role="alert"></p>
         </form>
       </section>
 
       <section id="recipe-list-section">
         <h2>Recepšu saraksts</h2>
+        <p id="recipe-recovery-message" class="recipe-save-error" role="alert"></p>
 
         <div class="recipe-backup">
           <button type="button" id="export-recipes">Eksportēt receptes JSON</button>
