@@ -18,3 +18,5 @@ npm test
 ```
 
 Testi izmanto izolētas pārlūka sesijas un testa datus. Tie pārbauda rediģēšanu pēc pārlādēšanas, saglabāšanu divās cilnēs, melnraksta atjaunošanu un JSON eksportu un importu.
+
+<!-- Pagaidu izmaiņa GitHub Actions pārbaudei. -->
