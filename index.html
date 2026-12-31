@@ -214,6 +214,15 @@
       <section id="recipe-list-section">
         <h2>Recepšu saraksts</h2>
 
+        <div class="recipe-backup">
+          <button type="button" id="export-recipes">Eksportēt receptes JSON</button>
+          <div class="recipe-import">
+            <label for="import-recipes">Importēt receptes no JSON</label>
+            <input id="import-recipes" type="file" accept=".json,application/json" />
+          </div>
+          <p id="recipe-backup-message" role="status"></p>
+        </div>
+
         <!-- JAUNS: recepšu meklētājs -->
         <div class="recipe-search">
           <label for="recipe-search">Meklēt recepti:</label>
