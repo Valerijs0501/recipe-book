@@ -208,6 +208,10 @@ stepsList.addEventListener("click", removeStep);
 const recipeForm = document.querySelector("#recipe-form");
 const recipeSaveError = document.querySelector("#recipe-save-error");
 const recipeList = document.querySelector("#recipe-list");
+const exportRecipesButton = document.querySelector("#export-recipes");
+const importRecipesInput = document.querySelector("#import-recipes");
+const recipeBackupMessage = document.querySelector("#recipe-backup-message");
+const recipeBackupVersion = 1;
 
 // ===== RECEPŠU MEKLĒTĀJS =====
 
@@ -246,6 +250,120 @@ function saveRecipes(recipesToSave = recipes) {
   const recipesAsText = JSON.stringify(recipesToSave);
 
   localStorage.setItem("recipes", recipesAsText);
+}
+
+function exportRecipes() {
+  const backup = JSON.stringify({ version: recipeBackupVersion, recipes }, null, 2);
+  const file = new Blob([backup], { type: "application/json" });
+  const url = URL.createObjectURL(file);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "receptes.json";
+  document.body.append(link);
+
+  try {
+    link.click();
+    recipeBackupMessage.textContent = "Recepšu kopija sagatavota lejupielādei.";
+  } finally {
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+  }
+}
+
+function isBackupRecipe(recipe) {
+  if (
+    !recipe ||
+    !Number.isSafeInteger(recipe.id) || recipe.id < 1 ||
+    typeof recipe.title !== "string" ||
+    !Number.isInteger(recipe.portions) || recipe.portions < 1 ||
+    !Number.isFinite(Number(recipe.basePortions ?? recipe.portions)) ||
+    Number(recipe.basePortions ?? recipe.portions) < 1
+  ) {
+    return false;
+  }
+
+  const image = recipe.image ?? "";
+  return (
+    ["description", "category", "preparationTime", "cookingTime", "temperature", "notes"]
+      .every((field) => recipe[field] == null || typeof recipe[field] === "string") &&
+    typeof image === "string" &&
+    (image === "" || /^data:image\/[a-z0-9][a-z0-9.+-]*;base64,[a-z0-9+/]+={0,2}$/i.test(image)) &&
+    Array.isArray(recipe.ingredients) &&
+    recipe.ingredients.every((ingredient) =>
+      ingredient &&
+      typeof ingredient.name === "string" &&
+      typeof ingredient.unit === "string" &&
+      Number.isFinite(ingredient.amount) &&
+      Number.isFinite(Number(ingredient.baseAmount ?? ingredient.amount))
+    ) &&
+    Array.isArray(recipe.steps) &&
+    recipe.steps.every((step) => typeof step === "string")
+  );
+}
+
+async function importRecipes() {
+  const file = importRecipesInput.files[0];
+  if (!file) {
+    return;
+  }
+
+  importRecipesInput.disabled = true;
+  try {
+    let backup;
+    try {
+      backup = JSON.parse(await file.text());
+    } catch {
+      recipeBackupMessage.textContent = "Neizdevās nolasīt recepšu JSON failu.";
+      return;
+    }
+
+    if (
+      backup?.version !== recipeBackupVersion ||
+      !Array.isArray(backup.recipes) ||
+      !backup.recipes.every(isBackupRecipe)
+    ) {
+      recipeBackupMessage.textContent = "Fails neatbilst recepšu kopijas formātam.";
+      return;
+    }
+
+    const knownIds = new Set(recipes.map((recipe) => recipe.id));
+    const added = [];
+    for (const recipe of backup.recipes) {
+      if (!knownIds.has(recipe.id)) {
+        knownIds.add(recipe.id);
+        added.push({
+          ...recipe,
+          basePortions: Number(recipe.basePortions ?? recipe.portions),
+          ingredients: recipe.ingredients.map((ingredient) => ({
+            ...ingredient,
+            baseAmount: Number(ingredient.baseAmount ?? ingredient.amount),
+          })),
+        });
+      }
+    }
+
+    if (added.length > 0) {
+      const nextRecipes = [...recipes, ...added];
+      try {
+        saveRecipes(nextRecipes);
+      } catch {
+        recipeBackupMessage.textContent = "Importētās receptes neizdevās saglabāt pārlūka krātuvē.";
+        return;
+      }
+
+      recipes = nextRecipes;
+      displayRecipes();
+    }
+
+    const skipped = backup.recipes.length - added.length;
+    const message = added.length === 1 ? "Importēta 1 recepte." : `Importētas ${added.length} receptes.`;
+    recipeBackupMessage.textContent = skipped > 0
+      ? `${message} Izlaisti ${skipped} ieraksti ar jau esošu receptes ID.`
+      : message;
+  } finally {
+    importRecipesInput.value = "";
+    importRecipesInput.disabled = false;
+  }
 }
 
 function createTextElement(tagName, text) {
@@ -599,6 +717,8 @@ function recalculatePortions(event) {
 }
 // Saglabā jaunu recepti
 recipeForm.addEventListener("submit", addRecipe);
+exportRecipesButton.addEventListener("click", exportRecipes);
+importRecipesInput.addEventListener("change", importRecipes);
 
 // Dzēš izvēlēto recepti
 recipeList.addEventListener("click", deleteRecipe);

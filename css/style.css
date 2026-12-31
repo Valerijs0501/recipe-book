@@ -215,6 +215,31 @@ button:focus-visible {
   margin-top: 10px;
 }
 
+.recipe-backup,
+.recipe-import {
+  display: grid;
+  gap: 6px;
+}
+
+.recipe-backup {
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+#export-recipes {
+  justify-self: start;
+  background-color: #245c9e;
+  color: white;
+}
+
+#export-recipes:hover {
+  background-color: #194879;
+}
+
+#recipe-backup-message {
+  margin: 0;
+}
+
 /* Recepšu meklētājs */
 .recipe-search {
   display: grid;
