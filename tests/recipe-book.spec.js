@@ -186,3 +186,40 @@ test("eksports no vecākas cilnes satur jaunākos krātuvē saglabātos datus", 
     "Papildināta burkānu zupa", "Rīsu putra", "Auzu putra",
   ]);
 });
+
+test("pēc krātuves piekļuves atjaunošanās receptes var ielādēt vēlreiz", async ({ page }) => {
+  const recipes = sampleRecipes();
+  await openRecipeBook(page, recipes);
+  await page.addInitScript(() => {
+    const getItem = Storage.prototype.getItem;
+    window.recipeStorageReadable = false;
+    Storage.prototype.getItem = function (key) {
+      if (key === "recipes" && !window.recipeStorageReadable) {
+        throw new DOMException("Test blocked storage read", "SecurityError");
+      }
+      return getItem.call(this, key);
+    };
+  });
+
+  await page.reload();
+  const notice = page.locator("#recipe-recovery-message");
+  const retry = page.getByRole("button", { name: "Mēģināt ielādēt vēlreiz" });
+  await expect(notice).toContainText("Pārlūka krātuve nav pieejama");
+  await expect(retry).toBeVisible();
+  await expect(page.locator("#recipe-save-button")).toBeDisabled();
+  await expect(page.locator("#import-recipes")).toBeDisabled();
+  await expect(page.locator(".recipe-card")).toHaveCount(0);
+
+  await retry.click();
+  await expect(notice).toContainText("Pārlūka krātuve nav pieejama");
+
+  await page.evaluate(() => { window.recipeStorageReadable = true; });
+  await retry.click();
+  await expect(notice).toBeEmpty();
+  await expect(retry).toBeHidden();
+  await expect(page.locator("#recipe-save-button")).toBeEnabled();
+  await expect(page.locator("#import-recipes")).toBeEnabled();
+  await expect(recipeCard(page, "Burkānu zupa")).toBeVisible();
+  await expect(recipeCard(page, "Rīsu putra")).toBeVisible();
+  expect(await storedRecipes(page)).toEqual(recipes);
+});

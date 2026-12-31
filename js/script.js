@@ -250,6 +250,7 @@ const exportRecipesButton = document.querySelector("#export-recipes");
 const importRecipesInput = document.querySelector("#import-recipes");
 const recipeBackupMessage = document.querySelector("#recipe-backup-message");
 const recipeRecoveryMessage = document.querySelector("#recipe-recovery-message");
+const retryRecipeStorageButton = document.querySelector("#retry-recipe-storage");
 const recipeStorageKey = "recipes";
 const recipeRecoveryKey = "recipes-recovery";
 const recipeBackupVersion = 1;
@@ -264,8 +265,8 @@ let editedRecipeSnapshot = null;
 let newRecipeDraft = null;
 let recipeSavePending = false;
 let recipeWritesDatabase;
-let recipes = loadRecipes();
-updateRecoveryControls();
+let recipeStorageUnavailable = false;
+let recipes = [];
 
 function parseStoredRecipes(raw) {
   if (raw === null) {
@@ -292,28 +293,45 @@ function parseStoredRecipes(raw) {
 function loadRecipes() {
   const raw = localStorage.getItem(recipeStorageKey);
   const stored = parseStoredRecipes(raw);
-  if (stored === null) {
-    damagedRecipeData = raw;
-    return [];
+  damagedRecipeData = stored === null ? raw : null;
+  return stored ?? [];
+}
+
+function reloadRecipeList() {
+  try {
+    recipes = loadRecipes();
+    recipeStorageUnavailable = false;
+  } catch {
+    recipeStorageUnavailable = true;
   }
-  return stored;
+
+  updateRecoveryControls();
+  displayRecipes();
 }
 
 function updateRecipeSaveButton() {
-  recipeSaveButton.disabled = damagedRecipeData !== null || pendingImageRead !== null || recipeSavePending;
+  recipeSaveButton.disabled = recipeStorageUnavailable ||
+    damagedRecipeData !== null || pendingImageRead !== null || recipeSavePending;
   cancelRecipeEditButton.disabled = recipeSavePending;
 }
 
 function updateRecoveryControls() {
   const recovering = damagedRecipeData !== null;
   updateRecipeSaveButton();
-  recipeSearchInput.disabled = recovering;
+  recipeSearchInput.disabled = recovering || recipeStorageUnavailable;
+  retryRecipeStorageButton.hidden = !recipeStorageUnavailable;
+  importRecipesInput.disabled = recipeStorageUnavailable;
+  exportRecipesButton.disabled = recipeStorageUnavailable;
   exportRecipesButton.textContent = recovering
     ? "Lejupielādēt sākotnējos datus"
     : "Eksportēt receptes JSON";
-  recipeRecoveryMessage.textContent = recovering
-    ? "Saglabātās receptes neizdevās nolasīt. Sākotnējie dati paliek krātuvē. Importē recepšu JSON kopiju, lai atjaunotu sarakstu."
-    : "";
+  if (recipeStorageUnavailable) {
+    recipeRecoveryMessage.textContent = "Pārlūka krātuve nav pieejama. Mēģini ielādēt receptes vēlreiz.";
+  } else {
+    recipeRecoveryMessage.textContent = recovering
+      ? "Saglabātās receptes neizdevās nolasīt. Sākotnējie dati paliek krātuvē. Importē recepšu JSON kopiju, lai atjaunotu sarakstu."
+      : "";
+  }
 }
 
 // Savāc visas receptes sastāvdaļas
@@ -561,7 +579,7 @@ async function importRecipes() {
       : message;
   } finally {
     importRecipesInput.value = "";
-    importRecipesInput.disabled = false;
+    importRecipesInput.disabled = recipeStorageUnavailable;
   }
 }
 
@@ -665,7 +683,7 @@ function getFilteredRecipes() {
 function displayRecipes() {
   recipeList.innerHTML = "";
 
-  if (damagedRecipeData !== null) {
+  if (recipeStorageUnavailable || damagedRecipeData !== null) {
     searchResultCount.textContent = "";
     return;
   }
@@ -918,7 +936,7 @@ function editRecipe(event) {
 
 async function saveRecipe(event) {
   event.preventDefault();
-  if (pendingImageRead || recipeSavePending) {
+  if (recipeStorageUnavailable || pendingImageRead || recipeSavePending) {
     return;
   }
 
@@ -1107,6 +1125,7 @@ cancelRecipeEditButton.addEventListener("click", leaveRecipeEdit);
 recipeList.addEventListener("click", editRecipe);
 exportRecipesButton.addEventListener("click", exportRecipes);
 importRecipesInput.addEventListener("change", importRecipes);
+retryRecipeStorageButton.addEventListener("click", reloadRecipeList);
 
 // Dzēš izvēlēto recepti
 recipeList.addEventListener("click", deleteRecipe);
@@ -1117,5 +1136,5 @@ recipeList.addEventListener("click", recalculatePortions);
 // Filtrē receptes katru reizi, kad meklētājā tiek ievadīts teksts
 recipeSearchInput.addEventListener("input", displayRecipes);
 
-// Parāda visas saglabātās receptes
-displayRecipes();
+// Ielādē un parāda saglabātās receptes.
+reloadRecipeList();
