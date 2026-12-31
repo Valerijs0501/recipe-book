@@ -207,10 +207,14 @@ stepsList.addEventListener("click", removeStep);
 
 const recipeForm = document.querySelector("#recipe-form");
 const recipeSaveError = document.querySelector("#recipe-save-error");
+const recipeSaveButton = document.querySelector("#recipe-save-button");
 const recipeList = document.querySelector("#recipe-list");
 const exportRecipesButton = document.querySelector("#export-recipes");
 const importRecipesInput = document.querySelector("#import-recipes");
 const recipeBackupMessage = document.querySelector("#recipe-backup-message");
+const recipeRecoveryMessage = document.querySelector("#recipe-recovery-message");
+const recipeStorageKey = "recipes";
+const recipeRecoveryKey = "recipes-recovery";
 const recipeBackupVersion = 1;
 
 // ===== RECEPŠU MEKLĒTĀJS =====
@@ -218,9 +222,45 @@ const recipeBackupVersion = 1;
 const recipeSearchInput = document.querySelector("#recipe-search");
 const searchResultCount = document.querySelector("#search-result-count");
 
-const savedRecipes = localStorage.getItem("recipes");
+let damagedRecipeData = null;
+let recipes = loadRecipes();
+updateRecoveryControls();
 
-let recipes = savedRecipes ? JSON.parse(savedRecipes) : [];
+function loadRecipes() {
+  const raw = localStorage.getItem(recipeStorageKey);
+  if (raw === null) {
+    return [];
+  }
+
+  try {
+    const saved = JSON.parse(raw);
+    if (Array.isArray(saved) && saved.every((recipe) =>
+      typeof recipe?.title === "string" &&
+      Array.isArray(recipe.ingredients) &&
+      recipe.ingredients.every((ingredient) => typeof ingredient?.name === "string") &&
+      Array.isArray(recipe.steps)
+    )) {
+      return saved;
+    }
+  } catch {
+    // Atkopšanai ir vajadzīga tieši krātuvē nolasītā vērtība.
+  }
+
+  damagedRecipeData = raw;
+  return [];
+}
+
+function updateRecoveryControls() {
+  const recovering = damagedRecipeData !== null;
+  recipeSaveButton.disabled = recovering;
+  recipeSearchInput.disabled = recovering;
+  exportRecipesButton.textContent = recovering
+    ? "Lejupielādēt sākotnējos datus"
+    : "Eksportēt receptes JSON";
+  recipeRecoveryMessage.textContent = recovering
+    ? "Saglabātās receptes neizdevās nolasīt. Sākotnējie dati paliek krātuvē. Importē recepšu JSON kopiju, lai atjaunotu sarakstu."
+    : "";
+}
 
 // Savāc visas receptes sastāvdaļas
 function collectIngredients() {
@@ -246,10 +286,41 @@ function collectSteps() {
     return textarea.value.trim();
   });
 }
-function saveRecipes(recipesToSave = recipes) {
-  const recipesAsText = JSON.stringify(recipesToSave);
+function archiveDamagedRecipes() {
+  if (localStorage.getItem(recipeStorageKey) !== damagedRecipeData) {
+    throw new Error("Recepšu dati pārlūka krātuvē ir mainījušies.");
+  }
 
-  localStorage.setItem("recipes", recipesAsText);
+  let archiveKey = recipeRecoveryKey;
+  let archived = localStorage.getItem(archiveKey);
+  for (let suffix = 2; archived !== null && archived !== damagedRecipeData; suffix += 1) {
+    archiveKey = `${recipeRecoveryKey}-${suffix}`;
+    archived = localStorage.getItem(archiveKey);
+  }
+
+  if (archived === null) {
+    localStorage.setItem(archiveKey, damagedRecipeData);
+  }
+}
+
+function saveRecipes(recipesToSave = recipes, { recover = false } = {}) {
+  const recipesAsText = JSON.stringify(recipesToSave);
+  const recovering = damagedRecipeData !== null;
+
+  if (recovering) {
+    if (!recover) {
+      throw new Error("Vispirms jāatjauno receptes no kopijas.");
+    }
+
+    archiveDamagedRecipes();
+  }
+
+  localStorage.setItem(recipeStorageKey, recipesAsText);
+
+  if (recovering) {
+    damagedRecipeData = null;
+    updateRecoveryControls();
+  }
 }
 
 function trySaveRecipeChange(nextRecipes, errorElement, message) {
@@ -265,17 +336,22 @@ function trySaveRecipeChange(nextRecipes, errorElement, message) {
 }
 
 function exportRecipes() {
-  const backup = JSON.stringify({ version: recipeBackupVersion, recipes }, null, 2);
-  const file = new Blob([backup], { type: "application/json" });
+  const recovering = damagedRecipeData !== null;
+  const backup = recovering
+    ? damagedRecipeData
+    : JSON.stringify({ version: recipeBackupVersion, recipes }, null, 2);
+  const file = new Blob([backup], { type: recovering ? "text/plain" : "application/json" });
   const url = URL.createObjectURL(file);
   const link = document.createElement("a");
   link.href = url;
-  link.download = "receptes.json";
+  link.download = recovering ? "receptes-sakotnejie-dati.txt" : "receptes.json";
   document.body.append(link);
 
   try {
     link.click();
-    recipeBackupMessage.textContent = "Recepšu kopija sagatavota lejupielādei.";
+    recipeBackupMessage.textContent = recovering
+      ? "Sākotnējie dati sagatavoti lejupielādei."
+      : "Recepšu kopija sagatavota lejupielādei.";
   } finally {
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 0);
@@ -354,10 +430,10 @@ async function importRecipes() {
       }
     }
 
-    if (added.length > 0) {
+    if (added.length > 0 || damagedRecipeData !== null) {
       const nextRecipes = [...recipes, ...added];
       try {
-        saveRecipes(nextRecipes);
+        saveRecipes(nextRecipes, { recover: true });
       } catch {
         recipeBackupMessage.textContent = "Importētās receptes neizdevās saglabāt pārlūka krātuvē.";
         return;
@@ -488,6 +564,11 @@ function getFilteredRecipes() {
 }
 function displayRecipes() {
   recipeList.innerHTML = "";
+
+  if (damagedRecipeData !== null) {
+    searchResultCount.textContent = "";
+    return;
+  }
 
   const filteredRecipes = getFilteredRecipes();
 
