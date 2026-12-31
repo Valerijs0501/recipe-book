@@ -267,8 +267,7 @@ let recipeWritesDatabase;
 let recipes = loadRecipes();
 updateRecoveryControls();
 
-function loadRecipes() {
-  const raw = localStorage.getItem(recipeStorageKey);
+function parseStoredRecipes(raw) {
   if (raw === null) {
     return [];
   }
@@ -287,8 +286,17 @@ function loadRecipes() {
     // Atkopšanai ir vajadzīga tieši krātuvē nolasītā vērtība.
   }
 
-  damagedRecipeData = raw;
-  return [];
+  return null;
+}
+
+function loadRecipes() {
+  const raw = localStorage.getItem(recipeStorageKey);
+  const stored = parseStoredRecipes(raw);
+  if (stored === null) {
+    damagedRecipeData = raw;
+    return [];
+  }
+  return stored;
 }
 
 function updateRecipeSaveButton() {
@@ -439,10 +447,19 @@ async function trySaveRecipeChange(updateRecipes, errorElement, message) {
 }
 
 function exportRecipes() {
-  const recovering = damagedRecipeData !== null;
+  let raw;
+  try {
+    raw = localStorage.getItem(recipeStorageKey);
+  } catch {
+    recipeBackupMessage.textContent = "Neizdevās nolasīt receptes eksportam.";
+    return;
+  }
+
+  const stored = parseStoredRecipes(raw);
+  const recovering = stored === null;
   const backup = recovering
-    ? damagedRecipeData
-    : JSON.stringify({ version: recipeBackupVersion, recipes }, null, 2);
+    ? raw
+    : JSON.stringify({ version: recipeBackupVersion, recipes: stored }, null, 2);
   const file = new Blob([backup], { type: recovering ? "text/plain" : "application/json" });
   const url = URL.createObjectURL(file);
   const link = document.createElement("a");

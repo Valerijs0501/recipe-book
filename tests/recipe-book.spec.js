@@ -152,3 +152,37 @@ test("eksportēts JSON atjauno receptes ar sastāvdaļām, soļiem un attēlu", 
     await cleanContext.close();
   }
 });
+
+test("eksports no vecākas cilnes satur jaunākos krātuvē saglabātos datus", async ({ page, context }) => {
+  await openRecipeBook(page, sampleRecipes());
+  const second = await context.newPage();
+  await openRecipeBook(second);
+
+  await editRecipe(second, "Burkānu zupa");
+  await second.locator("#recipe-name").fill("Papildināta burkānu zupa");
+  await second.locator("#notes").fill("Pievienot pētersīļus.");
+  await saveRecipeEdit(second);
+
+  await second.locator("#recipe-name").fill("Auzu putra");
+  await second.locator("#recipe-description").fill("Brokastis.");
+  await second.locator("#portions").fill("1");
+  await second.locator(".ingredient-amount").fill("60");
+  await second.locator(".ingredient-unit").selectOption("g");
+  await second.locator(".ingredient-name").fill("auzu pārslas");
+  await second.locator(".recipe-step").fill("Uzvārīt.");
+  await second.getByRole("button", { name: "Saglabāt recepti", exact: true }).click();
+  await expect(recipeCard(second, "Auzu putra")).toBeVisible();
+
+  await expect(recipeCard(page, "Burkānu zupa")).toBeVisible();
+  await expect(recipeCard(page, "Auzu putra")).toHaveCount(0);
+  const downloadReady = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Eksportēt receptes JSON" }).click();
+  const download = await downloadReady;
+  expect(download.suggestedFilename()).toBe("receptes.json");
+
+  const exported = JSON.parse(await readFile(await download.path(), "utf8"));
+  expect(exported.recipes).toEqual(await storedRecipes(second));
+  expect(exported.recipes.map(({ title }) => title)).toEqual([
+    "Papildināta burkānu zupa", "Rīsu putra", "Auzu putra",
+  ]);
+});
