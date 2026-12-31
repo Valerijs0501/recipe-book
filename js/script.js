@@ -206,6 +206,7 @@ addStepButton.addEventListener("click", addStep);
 stepsList.addEventListener("click", removeStep);
 
 const recipeForm = document.querySelector("#recipe-form");
+const recipeSaveError = document.querySelector("#recipe-save-error");
 const recipeList = document.querySelector("#recipe-list");
 
 // ===== RECEPŠU MEKLĒTĀJS =====
@@ -241,8 +242,8 @@ function collectSteps() {
     return textarea.value.trim();
   });
 }
-function saveRecipes() {
-  const recipesAsText = JSON.stringify(recipes);
+function saveRecipes(recipesToSave = recipes) {
+  const recipesAsText = JSON.stringify(recipesToSave);
 
   localStorage.setItem("recipes", recipesAsText);
 }
@@ -484,6 +485,7 @@ function resetRecipeForm() {
 
 function addRecipe(event) {
   event.preventDefault();
+  recipeSaveError.textContent = "";
 
   // ===== NOLASA UN PĀRBAUDA PORCIJU SKAITU =====
 
@@ -520,9 +522,17 @@ function addRecipe(event) {
     notes: document.querySelector("#notes").value.trim(),
   };
 
-  recipes.push(recipe);
+  const nextRecipes = [...recipes, recipe];
+  try {
+    saveRecipes(nextRecipes);
+  } catch (error) {
+    recipeSaveError.textContent = error.name === "QuotaExceededError"
+      ? "Pārlūka krātuvē nepietiek vietas. Ievadītā recepte palika formā."
+      : "Recepti neizdevās saglabāt. Ievadītā recepte palika formā. Mēģini vēlreiz.";
+    return;
+  }
 
-  saveRecipes();
+  recipes = nextRecipes;
   displayRecipes();
   resetRecipeForm();
 }
