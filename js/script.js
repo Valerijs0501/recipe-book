@@ -50,6 +50,7 @@ function readRecipeImage(file) {
     pendingImageRead = null;
     showImagePreview(fileReader.result);
     updateRecipeSaveButton();
+    persistNewRecipeDraft();
   });
 
   fileReader.addEventListener("error", function () {
@@ -83,6 +84,7 @@ function resetImagePreview() {
 removeRecipeImageButton.addEventListener("click", () => {
   recipeImageInput.value = "";
   resetImagePreview();
+  persistNewRecipeDraft();
 });
 
 let ingredientCounter = 1;
@@ -172,9 +174,13 @@ function removeIngredient(event) {
 
   const selectedRow = clickedElement.closest(".ingredient-row");
   selectedRow.remove();
+  persistNewRecipeDraft();
 }
 
-addIngredientButton.addEventListener("click", addIngredient);
+addIngredientButton.addEventListener("click", () => {
+  addIngredient();
+  persistNewRecipeDraft();
+});
 ingredientsList.addEventListener("click", removeIngredient);
 
 const addStepButton = document.querySelector("#add-step");
@@ -235,15 +241,20 @@ function removeStep(event) {
   selectedStep.remove();
 
   renumberSteps();
+  persistNewRecipeDraft();
 }
 
-addStepButton.addEventListener("click", addStep);
+addStepButton.addEventListener("click", () => {
+  addStep();
+  persistNewRecipeDraft();
+});
 stepsList.addEventListener("click", removeStep);
 
 const recipeForm = document.querySelector("#recipe-form");
 const recipeFormTitle = document.querySelector("#recipe-form-title");
 const cancelRecipeEditButton = document.querySelector("#cancel-recipe-edit");
 const recipeSaveError = document.querySelector("#recipe-save-error");
+const recipeDraftMessage = document.querySelector("#recipe-draft-message");
 const recipeSaveButton = document.querySelector("#recipe-save-button");
 const recipeList = document.querySelector("#recipe-list");
 const exportRecipesButton = document.querySelector("#export-recipes");
@@ -253,6 +264,7 @@ const recipeRecoveryMessage = document.querySelector("#recipe-recovery-message")
 const retryRecipeStorageButton = document.querySelector("#retry-recipe-storage");
 const recipeStorageKey = "recipes";
 const recipeRecoveryKey = "recipes-recovery";
+const recipeDraftStorageKey = "recipe-book:new-recipe-draft";
 const recipeBackupVersion = 1;
 
 // ===== RECEPŠU MEKLĒTĀJS =====
@@ -876,8 +888,62 @@ function captureNewRecipeDraft() {
     })),
     steps: Array.from(stepsList.querySelectorAll(".recipe-step"), (step) => step.value),
     image: selectedImageData,
-    pendingImageFile: pendingImageRead?.file,
   };
+}
+
+function storeNewRecipeDraft(draft) {
+  const hasContent = Object.keys(recipeFormFields).some((field) => draft[field] !== "") ||
+    draft.category !== "" || draft.image !== "" ||
+    draft.ingredients.length > 1 || draft.steps.length > 1 ||
+    draft.ingredients.some(({ amount, name, unit }) => amount !== "" || name !== "" || unit !== "") ||
+    draft.steps.some((step) => step !== "");
+
+  try {
+    if (hasContent) {
+      sessionStorage.setItem(recipeDraftStorageKey, JSON.stringify(draft));
+    } else {
+      sessionStorage.removeItem(recipeDraftStorageKey);
+    }
+    recipeDraftMessage.textContent = "";
+  } catch {
+    recipeDraftMessage.textContent = "Melnrakstu šajā cilnē neizdevās saglabāt.";
+  }
+}
+
+function persistNewRecipeDraft() {
+  if (!editedRecipeSnapshot && !recipeSavePending) {
+    storeNewRecipeDraft(captureNewRecipeDraft());
+  }
+}
+
+function restoreNewRecipeDraft() {
+  try {
+    const raw = sessionStorage.getItem(recipeDraftStorageKey);
+    if (raw === null) {
+      return;
+    }
+
+    const draft = JSON.parse(raw);
+    if (
+      !Object.keys(recipeFormFields).every((field) => typeof draft?.[field] === "string") ||
+      typeof draft.category !== "string" ||
+      typeof draft.image !== "string" ||
+      (draft.image !== "" && !draft.image.startsWith("data:image/")) ||
+      !Array.isArray(draft.ingredients) || draft.ingredients.length === 0 ||
+      !draft.ingredients.every((ingredient) =>
+        typeof ingredient?.amount === "string" &&
+        typeof ingredient.name === "string" &&
+        typeof ingredient.unit === "string"
+      ) ||
+      !Array.isArray(draft.steps) || draft.steps.length === 0 ||
+      !draft.steps.every((step) => typeof step === "string")
+    ) {
+      throw new Error("Nederīgi melnraksta dati.");
+    }
+    populateRecipeForm(draft);
+  } catch {
+    recipeDraftMessage.textContent = "Šīs cilnes melnrakstu neizdevās ielādēt.";
+  }
 }
 
 function populateRecipeForm(recipe) {
@@ -925,7 +991,9 @@ function editRecipe(event) {
   }
 
   if (!editedRecipeSnapshot) {
-    newRecipeDraft = captureNewRecipeDraft();
+    const draft = captureNewRecipeDraft();
+    storeNewRecipeDraft(draft);
+    newRecipeDraft = { ...draft, pendingImageFile: pendingImageRead?.file };
   }
 
   resetRecipeForm();
@@ -1027,6 +1095,7 @@ async function saveRecipe(event) {
     leaveRecipeEdit();
   } else {
     resetRecipeForm();
+    persistNewRecipeDraft();
   }
 }
 // ===== DZĒŠ IZVĒLĒTO RECEPTI =====
@@ -1121,6 +1190,9 @@ async function recalculatePortions(event) {
 }
 // Saglabā jaunu vai rediģētu recepti
 recipeForm.addEventListener("submit", saveRecipe);
+recipeForm.addEventListener("input", persistNewRecipeDraft);
+recipeForm.addEventListener("change", persistNewRecipeDraft);
+window.addEventListener("pagehide", persistNewRecipeDraft);
 cancelRecipeEditButton.addEventListener("click", leaveRecipeEdit);
 recipeList.addEventListener("click", editRecipe);
 exportRecipesButton.addEventListener("click", exportRecipes);
@@ -1136,5 +1208,6 @@ recipeList.addEventListener("click", recalculatePortions);
 // Filtrē receptes katru reizi, kad meklētājā tiek ievadīts teksts
 recipeSearchInput.addEventListener("input", displayRecipes);
 
-// Ielādē un parāda saglabātās receptes.
+// Ielādē saglabātās receptes un šīs cilnes melnrakstu.
 reloadRecipeList();
+restoreNewRecipeDraft();
