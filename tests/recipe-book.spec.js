@@ -278,3 +278,82 @@ test("pēc neveiksmīga importa var lejupielādēt bojātos datus un atjaunot re
   await expect(recipeCard(page, "Rīsu putra")).toBeVisible();
   await expectRecipeImage(recipeCard(page, "Burkānu zupa"), image);
 });
+
+test("pēc pārlādēšanas katrā cilnē atjaunojas tās jaunas receptes melnraksts", async ({ page, context }) => {
+  await openRecipeBook(page, sampleRecipes());
+  const second = await context.newPage();
+  await openRecipeBook(second);
+
+  const firstImage = await createImage(page, "red");
+  const secondImage = await createImage(second, "blue");
+  const drafts = [
+    {
+      tab: page,
+      fields: {
+        "#recipe-name": "Pirmās cilnes melnraksts", "#recipe-description": "Vēl nepabeigta recepte.",
+        "#portions": "2", "#preparation-time": "0", "#cooking-time": "10",
+        "#temperature": "", "#notes": "  Pirmās cilnes piezīme  ",
+      },
+      category: "brokastis",
+      ingredients: [{ amount: "70", unit: "g", name: "auzas" }, { amount: "120", unit: "ml", name: "piens" }],
+      steps: ["Samaisīt.", "Uzvārīt un pasniegt."],
+      image: firstImage,
+    },
+    {
+      tab: second,
+      fields: {
+        "#recipe-name": "Otrās cilnes melnraksts", "#recipe-description": "Otrs apraksts.\nVēl viena rinda.",
+        "#portions": "4", "#preparation-time": "15", "#cooking-time": "",
+        "#temperature": "180", "#notes": "Paturēt arī otru melnrakstu.",
+      },
+      category: "deserts",
+      ingredients: [{ amount: "0", unit: "g", name: "cukurs" }, { amount: "", unit: "", name: "" }],
+      steps: ["Sagatavot formu.", ""],
+      image: secondImage,
+    },
+  ];
+
+  for (const { tab, fields, category, ingredients, steps, image } of drafts) {
+    for (const [selector, value] of Object.entries(fields)) await tab.locator(selector).fill(value);
+    await tab.locator("#category").selectOption(category);
+    await tab.locator("#add-ingredient").click();
+    for (const [index, ingredient] of ingredients.entries()) {
+      await tab.locator(".ingredient-amount").nth(index).fill(ingredient.amount);
+      await tab.locator(".ingredient-unit").nth(index).selectOption(ingredient.unit);
+      await tab.locator(".ingredient-name").nth(index).fill(ingredient.name);
+    }
+    await tab.locator("#add-step").click();
+    for (const [index, step] of steps.entries()) await tab.locator(".recipe-step").nth(index).fill(step);
+    await chooseImage(tab, image);
+  }
+
+  await editRecipe(page, "Burkānu zupa");
+  await page.locator("#recipe-name").fill("Nesaglabāti esošās receptes labojumi");
+  await Promise.all([page.reload(), second.reload()]);
+
+  for (const { tab, fields, category, ingredients, steps, image } of drafts) {
+    await expect(tab.locator("#recipe-form-title")).toHaveText("Pievienot jaunu recepti");
+    for (const [selector, value] of Object.entries(fields)) await expect(tab.locator(selector)).toHaveValue(value);
+    await expect(tab.locator("#category")).toHaveValue(category);
+    await expect(tab.locator(".ingredient-row")).toHaveCount(ingredients.length);
+    for (const [index, ingredient] of ingredients.entries()) {
+      await expect(tab.locator(".ingredient-amount").nth(index)).toHaveValue(ingredient.amount);
+      await expect(tab.locator(".ingredient-unit").nth(index)).toHaveValue(ingredient.unit);
+      await expect(tab.locator(".ingredient-name").nth(index)).toHaveValue(ingredient.name);
+    }
+    await expect(tab.locator(".recipe-step")).toHaveCount(steps.length);
+    for (const [index, step] of steps.entries()) await expect(tab.locator(".recipe-step").nth(index)).toHaveValue(step);
+    await expect(tab.locator("#image-preview")).toHaveAttribute("src", image);
+  }
+  expect(await storedRecipes(page)).toEqual(sampleRecipes());
+
+  await page.getByRole("button", { name: "Saglabāt recepti", exact: true }).click();
+  await expectRecipeImage(recipeCard(page, drafts[0].fields["#recipe-name"]), firstImage);
+
+  await Promise.all([page.reload(), second.reload()]);
+  await expect(page.locator("#recipe-name")).toHaveValue("");
+  await expect(page.locator(".ingredient-row")).toHaveCount(1);
+  await expect(page.locator("#image-preview")).toBeHidden();
+  await expect(second.locator("#recipe-name")).toHaveValue(drafts[1].fields["#recipe-name"]);
+  await expect(second.locator("#image-preview")).toHaveAttribute("src", secondImage);
+});
