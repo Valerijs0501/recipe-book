@@ -252,6 +252,18 @@ function saveRecipes(recipesToSave = recipes) {
   localStorage.setItem("recipes", recipesAsText);
 }
 
+function trySaveRecipeChange(nextRecipes, errorElement, message) {
+  try {
+    saveRecipes(nextRecipes);
+  } catch {
+    errorElement.textContent = message;
+    return false;
+  }
+
+  recipes = nextRecipes;
+  return true;
+}
+
 function exportRecipes() {
   const backup = JSON.stringify({ version: recipeBackupVersion, recipes }, null, 2);
   const file = new Blob([backup], { type: "application/json" });
@@ -410,6 +422,13 @@ function prepareRecipeScalingData() {
 }
 // ===== IZMAIŅA 4: IZVEIDO PORCIJU MAIŅAS LAUKU =====
 
+function createRecipeActionError(className) {
+  const error = createTextElement("p", "");
+  error.classList.add("recipe-action-error", className);
+  error.setAttribute("role", "alert");
+  return error;
+}
+
 function createPortionsControl(recipe) {
   const portionsControl = document.createElement("div");
   portionsControl.classList.add("portions-control");
@@ -433,7 +452,8 @@ function createPortionsControl(recipe) {
   recalculateButton.classList.add("recalculate-portions");
   recalculateButton.dataset.id = recipe.id;
 
-  portionsControl.append(portionsLabel, portionsInput, recalculateButton);
+  const portionsError = createRecipeActionError("recipe-portions-error");
+  portionsControl.append(portionsLabel, portionsInput, recalculateButton, portionsError);
 
   return portionsControl;
 }
@@ -571,7 +591,8 @@ function displayRecipes() {
     deleteButton.classList.add("delete-recipe");
     deleteButton.dataset.id = recipe.id;
 
-    recipeCard.append(deleteButton);
+    const deleteError = createRecipeActionError("recipe-delete-error");
+    recipeCard.append(deleteButton, deleteError);
     recipeList.append(recipeCard);
   });
 }
@@ -657,18 +678,22 @@ function addRecipe(event) {
 // ===== DZĒŠ IZVĒLĒTO RECEPTI =====
 
 function deleteRecipe(event) {
-  if (!event.target.classList.contains("delete-recipe")) {
+  const deleteButton = event.target.closest(".delete-recipe");
+  if (!deleteButton) {
     return;
   }
 
-  const selectedRecipeId = Number(event.target.dataset.id);
+  const selectedRecipeId = Number(deleteButton.dataset.id);
+  const nextRecipes = recipes.filter((recipe) => recipe.id !== selectedRecipeId);
+  const error = deleteButton.closest(".recipe-card").querySelector(".recipe-delete-error");
 
-  recipes = recipes.filter(function (recipe) {
-    return recipe.id !== selectedRecipeId;
-  });
-
-  saveRecipes();
-  displayRecipes();
+  if (trySaveRecipeChange(
+    nextRecipes,
+    error,
+    "Recepti neizdevās izdzēst. Tā palika sarakstā.",
+  )) {
+    displayRecipes();
+  }
 }
 // ===== IZMAIŅA 6: PĀRRĒĶINA SASTĀVDAĻU DAUDZUMUS =====
 
@@ -703,16 +728,26 @@ function recalculatePortions(event) {
   }
 
   const multiplier = newPortions / selectedRecipe.basePortions;
+  const updatedRecipe = {
+    ...selectedRecipe,
+    portions: newPortions,
+    ingredients: selectedRecipe.ingredients.map((ingredient) => ({
+      ...ingredient,
+      amount: roundIngredientAmount(ingredient.baseAmount * multiplier),
+    })),
+  };
+  const nextRecipes = recipes.map((recipe) => recipe === selectedRecipe ? updatedRecipe : recipe);
+  const error = portionsControl.querySelector(".recipe-portions-error");
 
-  selectedRecipe.ingredients.forEach(function (ingredient) {
-    const newAmount = ingredient.baseAmount * multiplier;
+  if (!trySaveRecipeChange(
+    nextRecipes,
+    error,
+    "Porciju pārrēķinu neizdevās saglabāt. Joprojām redzami iepriekšējie daudzumi.",
+  )) {
+    portionsInput.value = selectedRecipe.portions;
+    return;
+  }
 
-    ingredient.amount = roundIngredientAmount(newAmount);
-  });
-
-  selectedRecipe.portions = newPortions;
-
-  saveRecipes();
   displayRecipes();
 }
 // Saglabā jaunu recepti
