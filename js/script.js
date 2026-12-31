@@ -5,12 +5,16 @@ const recipeImageInput = document.querySelector("#recipe-image");
 const imagePreview = document.querySelector("#image-preview");
 
 const imageUploadText = document.querySelector("#image-upload-text");
+const imageUploadPrompt = imageUploadText.textContent.trim();
+
+let selectedImageData = "";
+let pendingImageReader = null;
 
 recipeImageInput.addEventListener("change", function (event) {
   const selectedFile = event.target.files[0];
+  resetImagePreview();
 
   if (!selectedFile) {
-    resetImagePreview();
     return;
   }
 
@@ -19,38 +23,55 @@ recipeImageInput.addEventListener("change", function (event) {
   if (!selectedFile.type.startsWith("image/")) {
     alert("Izvēlētais fails nav attēls.");
     recipeImageInput.value = "";
-    resetImagePreview();
     return;
   }
 
   if (selectedFile.size > maximumFileSize) {
     alert("Attēls nedrīkst būt lielāks par 1 MB.");
     recipeImageInput.value = "";
-    resetImagePreview();
     return;
   }
 
   const fileReader = new FileReader();
+  pendingImageReader = fileReader;
+  imageUploadText.textContent = "Notiek attēla ielāde…";
+  updateRecipeSaveButton();
 
   fileReader.addEventListener("load", function () {
-    selectedImageData = fileReader.result;
+    if (pendingImageReader !== fileReader) {
+      return;
+    }
 
+    pendingImageReader = null;
+    selectedImageData = fileReader.result;
     imagePreview.src = selectedImageData;
     imagePreview.hidden = false;
     imageUploadText.hidden = true;
+    updateRecipeSaveButton();
+  });
+
+  fileReader.addEventListener("error", function () {
+    if (pendingImageReader !== fileReader) {
+      return;
+    }
+
+    recipeImageInput.value = "";
+    resetImagePreview();
+    imageUploadText.textContent = "Attēlu neizdevās nolasīt. Izvēlies to vēlreiz.";
   });
 
   fileReader.readAsDataURL(selectedFile);
 });
 
 function resetImagePreview() {
+  pendingImageReader = null;
   selectedImageData = "";
   imagePreview.src = "";
   imagePreview.hidden = true;
+  imageUploadText.textContent = imageUploadPrompt;
   imageUploadText.hidden = false;
+  updateRecipeSaveButton();
 }
-
-let selectedImageData = "";
 
 let ingredientCounter = 1;
 
@@ -250,9 +271,13 @@ function loadRecipes() {
   return [];
 }
 
+function updateRecipeSaveButton() {
+  recipeSaveButton.disabled = damagedRecipeData !== null || pendingImageReader !== null;
+}
+
 function updateRecoveryControls() {
   const recovering = damagedRecipeData !== null;
-  recipeSaveButton.disabled = recovering;
+  updateRecipeSaveButton();
   recipeSearchInput.disabled = recovering;
   exportRecipesButton.textContent = recovering
     ? "Lejupielādēt sākotnējos datus"
@@ -705,6 +730,10 @@ function resetRecipeForm() {
 
 function addRecipe(event) {
   event.preventDefault();
+  if (pendingImageReader) {
+    return;
+  }
+
   recipeSaveError.textContent = "";
 
   // ===== NOLASA UN PĀRBAUDA PORCIJU SKAITU =====
